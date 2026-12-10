@@ -5,6 +5,7 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
+    "build:render": "node scripts/generar-config.js && npm run build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test"
   },

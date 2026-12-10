@@ -19,6 +19,7 @@ function ejecutar(nombre) {
 }
 
 module.exports = {
+  preparar: () => inicializacion,
   listar: ejecutar('listar'),
   obtener: ejecutar('obtener'),
   listarCategorias: ejecutar('listarCategorias'),

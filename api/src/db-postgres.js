@@ -78,7 +78,7 @@ async function migrar() {
 }
 
 // Construye las operaciones utilizando una conexión o cliente.
-function crearOperaciones(conexion) {
+function crearOperaciones(conexion, bloquearProductos = false) {
   const ejecutar = (sql, parametros = []) =>
     conexion.query(sql, parametros);
 
@@ -99,10 +99,13 @@ function crearOperaciones(conexion) {
     },
 
     obtener: async codigo => {
+      const bloqueo = bloquearProductos ? ' FOR UPDATE OF p' : '';
+
       const resultado = await ejecutar(
-        `${SELECT_PRODUCTO} AND p.codigo = $1`,
+        `${SELECT_PRODUCTO} AND p.codigo = $1${bloqueo}`,
         [codigo]
       );
+
       return resultado.rows[0];
     },
 
@@ -190,7 +193,9 @@ async function transaccion(operacion) {
   try {
     await cliente.query('BEGIN');
 
-    const resultado = await operacion(crearOperaciones(cliente));
+    const resultado = await operacion(
+      crearOperaciones(cliente, true)
+    );
 
     await cliente.query('COMMIT');
     return resultado;

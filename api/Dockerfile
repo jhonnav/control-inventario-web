@@ -13,6 +13,9 @@ COPY src/ ./src/
 # Copiar las migraciones de SQLite
 COPY migrations/ ./migrations/
 
+# Copiar las migraciones de PostgreSQL
+COPY migrations-postgres/ ./migrations-postgres/
+
 # Crear directorio para la base de datos
 RUN mkdir -p /data && chown -R node:node /data
 

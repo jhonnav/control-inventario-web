@@ -118,16 +118,18 @@ async function editarProducto(codigo, cuerpo) {
 }
 
 async function darDeBaja(codigo) {
-  const producto = await buscar(codigo);
+  await db.transaccion(async tx => {
+    const producto = await buscar(codigo, tx);
 
-  if (producto.cantidad > 0) {
-    throw new ErrorNegocio(
-      409,
-      'No se puede eliminar un producto con stock. Registra primero la salida de sus unidades.'
-    );
-  }
+    if (producto.cantidad > 0) {
+      throw new ErrorNegocio(
+        409,
+        'No se puede eliminar un producto con stock. Registra primero la salida de sus unidades.'
+      );
+    }
 
-  await db.desactivarProducto(producto.id);
+    await tx.desactivarProducto(producto.id);
+  });
 }
 
 async function registrarMovimiento(codigo, cuerpo) {
