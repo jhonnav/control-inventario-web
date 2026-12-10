@@ -1,4 +1,6 @@
+
 'use strict';
+
 // Reglas de negocio del inventario, independientes de HTTP y de la interfaz.
 const db = require('./db');
 const {
@@ -19,103 +21,158 @@ function exigirValido({ valido, errores, datos }) {
   return datos;
 }
 
-// Regla: agotado sin unidades; stock bajo al llegar al mínimo del producto.
+// Regla: agotado sin unidades; stock bajo al llegar al mínimo.
 function estadoStock({ cantidad, stock_minimo }) {
   if (cantidad === 0) return 'Agotado';
   return cantidad <= stock_minimo ? 'Stock bajo' : 'Disponible';
 }
 
-const conEstado = producto => ({ ...producto, estado: estadoStock(producto) });
+const conEstado = producto => ({
+  ...producto,
+  estado: estadoStock(producto)
+});
 
-function buscar(codigo) {
-  const producto = db.obtener(normalizarCodigo(codigo));
-  if (!producto) throw new ErrorNegocio(404, 'Producto no encontrado.');
+async function buscar(codigo, repositorio = db) {
+  const producto = await repositorio.obtener(normalizarCodigo(codigo));
+
+  if (!producto) {
+    throw new ErrorNegocio(404, 'Producto no encontrado.');
+  }
+
   return producto;
 }
 
-function conCategoria(datos) {
-  const categoria = db.obtenerCategoria(datos.categoria);
-  if (!categoria) throw new ErrorNegocio(400, 'Selecciona una categoría válida.');
+async function conCategoria(datos) {
+  const categoria = await db.obtenerCategoria(datos.categoria);
+
+  if (!categoria) {
+    throw new ErrorNegocio(400, 'Selecciona una categoría válida.');
+  }
+
   return { ...datos, categoriaId: categoria.id };
 }
 
 function sinDuplicados(operacion) {
-  try {
-    return operacion();
-  } catch (error) {
-    if (String(error.message).includes('UNIQUE constraint failed: productos.codigo')) {
-      throw new ErrorNegocio(409,
-        'Ya existe un producto con ese código (puede estar dado de baja).');
+  return operacion().catch(error => {
+    const mensaje = String(error.message);
+
+    if (
+      error.code === '23505' ||
+      mensaje.includes('UNIQUE constraint failed: productos.codigo') ||
+      mensaje.includes('productos_codigo_key')
+    ) {
+      throw new ErrorNegocio(
+        409,
+        'Ya existe un producto con ese código (puede estar dado de baja).'
+      );
     }
+
     throw error;
-  }
+  });
 }
 
-const listarProductos = () => db.listar().map(conEstado);
-const obtenerProducto = codigo => conEstado(buscar(codigo));
+async function listarProductos() {
+  return (await db.listar()).map(conEstado);
+}
 
-function crearProducto(cuerpo) {
-  const datos = conCategoria(exigirValido(validarProducto(cuerpo)));
+async function obtenerProducto(codigo) {
+  return conEstado(await buscar(codigo));
+}
 
-  sinDuplicados(() => db.transaccion(() => {
-    const id = db.insertarProducto(datos);
-    // Regla: todo stock queda respaldado por un movimiento.
+async function crearProducto(cuerpo) {
+  const datos = await conCategoria(
+    exigirValido(validarProducto(cuerpo))
+  );
+
+  await sinDuplicados(() => db.transaccion(async tx => {
+    const id = await tx.insertarProducto(datos);
+
     if (datos.cantidad > 0) {
-      db.insertarMovimiento(id,
-        { tipo: 'ENTRADA', cantidad: datos.cantidad, motivo: 'Saldo inicial' },
-        datos.cantidad);
+      await tx.insertarMovimiento(
+        id,
+        {
+          tipo: 'ENTRADA',
+          cantidad: datos.cantidad,
+          motivo: 'Saldo inicial'
+        },
+        datos.cantidad
+      );
     }
   }));
 
   return obtenerProducto(datos.codigo);
 }
 
-function editarProducto(codigo, cuerpo) {
-  const actual = buscar(codigo);
-  const datos = conCategoria(
-    exigirValido(validarProducto(cuerpo, { esNuevo: false })));
+async function editarProducto(codigo, cuerpo) {
+  const actual = await buscar(codigo);
 
-  sinDuplicados(() => db.actualizarProducto(actual.id, datos));
+  const datos = await conCategoria(
+    exigirValido(validarProducto(cuerpo, { esNuevo: false }))
+  );
+
+  await sinDuplicados(() =>
+    db.actualizarProducto(actual.id, datos)
+  );
+
   return obtenerProducto(datos.codigo);
 }
 
-// Regla: solo se da de baja un producto sin stock; su historial se conserva.
-function darDeBaja(codigo) {
-  const producto = buscar(codigo);
+async function darDeBaja(codigo) {
+  const producto = await buscar(codigo);
+
   if (producto.cantidad > 0) {
-    throw new ErrorNegocio(409,
-      'No se puede eliminar un producto con stock. Registra primero la salida de sus unidades.');
+    throw new ErrorNegocio(
+      409,
+      'No se puede eliminar un producto con stock. Registra primero la salida de sus unidades.'
+    );
   }
-  db.desactivarProducto(producto.id);
+
+  await db.desactivarProducto(producto.id);
 }
 
-function registrarMovimiento(codigo, cuerpo) {
+async function registrarMovimiento(codigo, cuerpo) {
   const datos = exigirValido(validarMovimiento(cuerpo));
 
-  db.transaccion(() => {
-    const producto = buscar(codigo);
+  await db.transaccion(async tx => {
+    const producto = await buscar(codigo, tx);
+
     const nuevoStock = producto.cantidad +
       (datos.tipo === 'ENTRADA' ? datos.cantidad : -datos.cantidad);
 
     if (nuevoStock < 0) {
-      throw new ErrorNegocio(409,
-        `Stock insuficiente: hay ${producto.cantidad} unidades disponibles.`);
-    }
-    if (nuevoStock > 999999) {
-      throw new ErrorNegocio(409, 'El stock no puede superar 999999 unidades.');
+      throw new ErrorNegocio(
+        409,
+        `Stock insuficiente: hay ${producto.cantidad} unidades disponibles.`
+      );
     }
 
-    db.actualizarStock(producto.id, nuevoStock);
-    db.insertarMovimiento(producto.id, datos, nuevoStock);
+    if (nuevoStock > 999999) {
+      throw new ErrorNegocio(
+        409,
+        'El stock no puede superar 999999 unidades.'
+      );
+    }
+
+    await tx.actualizarStock(producto.id, nuevoStock);
+    await tx.insertarMovimiento(producto.id, datos, nuevoStock);
   });
 
   return obtenerProducto(codigo);
 }
 
-const listarMovimientos = codigo => db.listarMovimientos(buscar(codigo).id);
+async function listarMovimientos(codigo) {
+  const producto = await buscar(codigo);
+  return db.listarMovimientos(producto.id);
+}
 
 module.exports = {
-  ErrorNegocio, listarProductos, obtenerProducto, crearProducto,
-  editarProducto, darDeBaja, registrarMovimiento, listarMovimientos,
+  ErrorNegocio,
+  listarProductos,
+  obtenerProducto,
+  crearProducto,
+  editarProducto,
+  darDeBaja,
+  registrarMovimiento,
+  listarMovimientos,
   listarCategorias: db.listarCategorias
 };

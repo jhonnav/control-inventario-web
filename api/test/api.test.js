@@ -1,7 +1,8 @@
+
 'use strict';
 
-// Pruebas de integración de la API REST.
-// Se utiliza SQLite en memoria para no modificar el inventario real.
+// Pruebas de integración con SQLite en memoria.
+process.env.DB_TIPO = 'sqlite';
 process.env.DB_ARCHIVO = ':memory:';
 
 const { test, before, after } = require('node:test');
@@ -14,25 +15,27 @@ let url;
 
 // Iniciar la API en un puerto disponible.
 before(async () => {
-  await new Promise((resolver) => {
-    servidor = app.listen(0, '127.0.0.1', resolver);
+  await new Promise((resolver, rechazar) => {
+    servidor = app.listen(0, '127.0.0.1', error => {
+      if (error) rechazar(error);
+      else resolver();
+    });
   });
 
   url = `http://127.0.0.1:${servidor.address().port}/api/productos`;
 });
 
-// Cerrar el servidor y la base de datos al finalizar.
+// Cerrar el servidor y la base de datos.
 after(async () => {
   await new Promise((resolver, rechazar) => {
-    servidor.close((error) =>
+    servidor.close(error =>
       error ? rechazar(error) : resolver()
     );
   });
 
-  db.cerrar();
+  await db.cerrar();
 });
 
-// Datos de ejemplo para las pruebas.
 const producto = {
   codigo: 'P001',
   nombre: 'Teclado',
@@ -41,17 +44,15 @@ const producto = {
   precio: 15.50
 };
 
-// Al editar no se envía la cantidad.
 const { cantidad, ...edicion } = producto;
 
-// Función para enviar solicitudes HTTP.
+// Enviar solicitudes HTTP.
 const enviar = (metodo, ruta, datos) => fetch(url + ruta, {
   method: metodo,
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(datos)
 });
 
-// Consultar el inventario vacío.
 test('GET devuelve una lista vacía', async () => {
   const respuesta = await fetch(url);
 
@@ -59,7 +60,6 @@ test('GET devuelve una lista vacía', async () => {
   assert.deepEqual(await respuesta.json(), []);
 });
 
-// Registrar un producto válido.
 test('POST registra un producto válido', async () => {
   const respuesta = await enviar('POST', '', producto);
 
@@ -70,7 +70,6 @@ test('POST registra un producto válido', async () => {
   assert.equal(datos.nombre, 'Teclado');
 });
 
-// Rechazar datos inválidos.
 test('POST rechaza datos inválidos', async () => {
   const respuesta = await enviar('POST', '', {
     codigo: '',
@@ -86,14 +85,12 @@ test('POST rechaza datos inválidos', async () => {
   assert.ok(datos.errores.length > 0);
 });
 
-// Rechazar códigos duplicados.
 test('POST rechaza un código duplicado', async () => {
   const respuesta = await enviar('POST', '', producto);
 
   assert.equal(respuesta.status, 409);
 });
 
-// Consultar productos registrados.
 test('GET devuelve los productos registrados', async () => {
   const respuesta = await fetch(url);
 
@@ -105,7 +102,6 @@ test('GET devuelve los productos registrados', async () => {
   assert.equal(productos[0].codigo, 'P001');
 });
 
-// Actualizar un producto.
 test('PUT actualiza un producto', async () => {
   const respuesta = await enviar('PUT', '/P001', {
     ...edicion,
@@ -120,7 +116,6 @@ test('PUT actualiza un producto', async () => {
   assert.equal(actualizado.precio, 18.50);
 });
 
-// Actualizar producto inexistente.
 test('PUT devuelve 404 si no existe', async () => {
   const respuesta = await enviar('PUT', '/NOEXISTE', edicion);
 
@@ -135,14 +130,18 @@ test('GET consulta un producto por su código', async () => {
 });
 
 test('DELETE rechaza un producto con stock', async () => {
-  const respuesta = await fetch(`${url}/P001`, { method: 'DELETE' });
+  const respuesta = await fetch(`${url}/P001`, {
+    method: 'DELETE'
+  });
 
   assert.equal(respuesta.status, 409);
 });
 
 test('POST de movimiento descuenta el stock', async () => {
   const respuesta = await enviar('POST', '/P001/movimientos', {
-    tipo: 'SALIDA', cantidad: 10, motivo: 'Entrega'
+    tipo: 'SALIDA',
+    cantidad: 10,
+    motivo: 'Entrega'
   });
 
   assert.equal(respuesta.status, 201);
@@ -159,7 +158,6 @@ test('POST rechaza JSON mal formado', async () => {
   assert.equal(respuesta.status, 400);
 });
 
-// Eliminar un producto.
 test('DELETE elimina un producto', async () => {
   const respuesta = await fetch(`${url}/P001`, {
     method: 'DELETE'
@@ -168,7 +166,6 @@ test('DELETE elimina un producto', async () => {
   assert.equal(respuesta.status, 204);
 });
 
-// Eliminar producto inexistente.
 test('DELETE devuelve 404 si no existe', async () => {
   const respuesta = await fetch(`${url}/P001`, {
     method: 'DELETE'
