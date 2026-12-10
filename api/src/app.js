@@ -9,6 +9,14 @@ const app = express();
 app.use(cors({ origin: corsOrigenes }));
 app.use(express.json({ limit: '10kb' }));
 
+// Ruta de salud para comprobar que la API está funcionando.
+app.get('/api/salud', (req, res) => {
+  res.status(200).json({
+    estado: 'ok',
+    mensaje: 'API de StockPilot funcionando correctamente'
+  });
+});
+
 app.get('/api/categorias', (req, res) => {
   res.json(servicio.listarCategorias());
 });
